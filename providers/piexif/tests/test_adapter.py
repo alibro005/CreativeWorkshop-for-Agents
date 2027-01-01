@@ -1021,6 +1021,54 @@ class TestPiexifAdapter(unittest.TestCase):
                 self.assertEqual(edited.getexif()[ExifTags.Base.DocumentName], "Updated title")
                 self.assertEqual(edited.getexif()[ExifTags.Base.Artist], "Existing Author")
 
+    def _assert_batch_keeps_distinct_space_filenames(self, manifest_format):
+        manifest_dir = Path(self.tmp.name, f"space-filenames-{manifest_format}")
+        manifest_dir.mkdir()
+        blue = manifest_dir / "photo.jpg"
+        red = manifest_dir / " photo.jpg"
+        Image.new("RGB", (32, 32), "blue").save(blue, quality=100, subsampling=0)
+        Image.new("RGB", (32, 32), "red").save(red, quality=100, subsampling=0)
+        entries = [
+            {"file": "photo.jpg", "title": "Blue photo"},
+            {"file": " photo.jpg", "title": "Red photo"},
+        ]
+        manifest = manifest_dir / f"metadata.{manifest_format}"
+        if manifest_format == "json":
+            manifest.write_text(json.dumps(entries), encoding="utf-8")
+        else:
+            with open(manifest, "w", encoding="utf-8", newline="") as stream:
+                writer = csv.DictWriter(stream, fieldnames=["file", "title"], quoting=csv.QUOTE_ALL)
+                writer.writeheader()
+                writer.writerows(entries)
+
+        outputs = self._invoke_metadata_batch(str(manifest))["outputs"]
+        with open(outputs["report"]["path"], encoding="utf-8") as stream:
+            report = json.load(stream)
+        self.assertEqual(report["summary"], {"total": 2, "succeeded": 2, "failed": 0})
+        self.assertEqual([entry["file"] for entry in report["entries"]], ["photo.jpg", " photo.jpg"])
+        output_paths = [entry["output_path"] for entry in report["entries"]]
+        self.assertEqual(len(set(output_paths)), 2)
+
+        with zipfile.ZipFile(outputs["archive"]["path"]) as archive:
+            self.assertEqual(set(archive.namelist()), set(output_paths))
+            for entry, expected_title, expected_color in zip(
+                    report["entries"], ("Blue photo", "Red photo"), ("blue", "red")):
+                with Image.open(io.BytesIO(archive.read(entry["output_path"]))) as edited:
+                    self.assertEqual(edited.getexif()[ExifTags.Base.DocumentName], expected_title)
+                    pixel = edited.convert("RGB").getpixel((16, 16))
+                    if expected_color == "blue":
+                        self.assertGreater(pixel[2], 200)
+                        self.assertLess(pixel[0], 50)
+                    else:
+                        self.assertGreater(pixel[0], 200)
+                        self.assertLess(pixel[2], 50)
+
+    def test_batch_json_preserves_leading_space_in_filename(self):
+        self._assert_batch_keeps_distinct_space_filenames("json")
+
+    def test_batch_quoted_csv_preserves_leading_space_in_filename(self):
+        self._assert_batch_keeps_distinct_space_filenames("csv")
+
     def test_batch_path_resolution_allows_paths_outside_manifest_directory(self):
         manifest_dir = Path(self.tmp.name, "nested", "manifests")
         manifest_dir.mkdir(parents=True)
