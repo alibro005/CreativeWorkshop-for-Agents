@@ -934,7 +934,7 @@ def _metadata_manifest_entry(entry, manifest_dir):
             raise ValueError(f"{field} cannot contain a null character")
         settings[field] = value
 
-    path = os.path.abspath(os.path.join(manifest_dir, original_path.strip()))
+    path = os.path.abspath(os.path.join(manifest_dir, original_path))
     if not os.path.isfile(path):
         raise FileNotFoundError(f"file does not exist: {original_path}")
     return original_path, path, settings

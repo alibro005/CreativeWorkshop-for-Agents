@@ -903,6 +903,24 @@ class TestPiexifAdapter(unittest.TestCase):
             meta2 = json.load(f)
         self.assertNotIn("exif", meta2["tags"])
 
+    def test_batch_preserves_leading_space_in_filename(self):
+        folder = Path(self.tmp.name)
+        original = folder / " photo.jpg"
+        Image.new("RGB", (16, 12), "red").save(original)
+        Image.new("RGB", (16, 12), "blue").save(folder / "photo.jpg")
+        manifest = folder / "metadata.json"
+        manifest.write_text(json.dumps([{"file": original.name, "title": "Red"}]), encoding="utf-8")
+
+        outputs = self._invoke_metadata_batch(str(manifest))["outputs"]
+        with open(outputs["report"]["path"], encoding="utf-8") as stream:
+            entry, = json.load(stream)["entries"]
+        self.assertEqual(entry["file"], original.name)
+        self.assertEqual(entry["status"], "success")
+        with zipfile.ZipFile(outputs["archive"]["path"]) as archive:
+            with Image.open(io.BytesIO(archive.read(entry["output_path"]))) as result, Image.open(original) as src:
+                self.assertEqual(result.tobytes(), src.tobytes())
+                self.assertEqual(result.getexif()[ExifTags.Base.DocumentName], "Red")
+
     def test_batch_json_writes_distinct_values_and_preserves_existing_metadata(self):
         manifest_dir = Path(self.tmp.name, "manifest")
         assets = manifest_dir / "assets"
